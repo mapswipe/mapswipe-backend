@@ -32,6 +32,7 @@ class ValidateImageTutorial(
 ):
     project_property_class = ValidateImageProjectProperty
     tutorial_task_property_class = ValidateImageTutorialTaskProperty
+    project_property_fields = ("custom_options",)
 
     def __init__(self, tutorial: Tutorial):
         super().__init__(tutorial)

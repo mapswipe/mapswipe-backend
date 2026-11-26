@@ -2,9 +2,11 @@ import json
 import typing
 
 import pydantic
+import pydantic_core
 from celery import chain
 from django.contrib.gis.geos import Point
 from django.db import transaction
+from django.db.models import Exists, OuterRef, Q
 from django.utils.translation import gettext
 from rest_framework import serializers
 
@@ -13,7 +15,7 @@ from apps.common.serializers import ArchivableResourceSerializer, CommonAssetSer
 from apps.contributor.models import ContributorTeam
 from apps.project.firebase.push import FirebaseOrganizationPush
 from apps.tutorial.models import Tutorial
-from project_types.store import get_project_property, get_project_type_handler
+from project_types.store import get_project_property, get_project_type_handler, get_tutorial_type_handler
 from utils.asset_types.models import AoiGeometryAssetProperty, ObjectImageAssetProperty
 from utils.common import clean_up_none_keys
 from utils.geo.transform import convert_json_dict_to_geometry_collection, get_area_of_geometry, get_polygon_of_extent
@@ -134,40 +136,42 @@ def _validate_tutorial_pre_imagery(
     raise serializers.ValidationError({"tutorial": message % tutorial.name})
 
 
-def _validate_pre_imagery_of_tutorial_users(project: Project, project_type_specifics: dict[str, typing.Any]):
-    """Refuse a change of pre-event imagery that the projects using a tutorial of this project disagree with."""
-    if project.project_type_enum != ProjectTypeEnum.VALIDATE:
+def _validate_tutorial_fields_of_project_with_tutorials(
+    project: Project,
+    project_type_specifics: dict[str, typing.Any] | None,
+):
+    """Refuse a change to the project_type_specifics read by the tutorials created for this project."""
+    live_projects_using_tutorial = Project.objects.filter(tutorial=OuterRef("pk")).exclude(
+        status__in=[Project.Status.DISCARDED, Project.Status.WITHDRAWN],
+    )
+    tutorial_names = list(
+        Tutorial.objects.filter(project=project)
+        .exclude(status=Tutorial.Status.DISCARDED)
+        # NOTE: Archived tutorials cannot be attached to projects, so only the live projects using one can show it
+        .exclude(Q(status=Tutorial.Status.ARCHIVED) & ~Exists(live_projects_using_tutorial))
+        .order_by("pk")
+        .values_list("name", flat=True),
+    )
+    if not tutorial_names:
         return
 
-    has_pre_imagery = _has_pre_imagery(project_type_specifics)
-    if has_pre_imagery == _has_pre_imagery(project.project_type_specifics):
+    changed_fields = get_tutorial_type_handler(project.project_type_enum).get_changed_project_property_fields(
+        project.project_type_specifics,
+        project_type_specifics,
+    )
+    if not changed_fields:
         return
 
-    mismatched_projects: list[str] = []
-    for other_project in (
-        Project.objects.filter(tutorial__project=project)
-        .exclude(pk=project.pk)
-        .select_related("requesting_organization", "tutorial")
-    ):
-        if _has_pre_imagery(other_project.project_type_specifics) == has_pre_imagery:
-            continue
-        assert other_project.tutorial is not None
-        mismatched_projects.append(f"{other_project.generate_name()} (tutorial '{other_project.tutorial.name}')")
-
-    if not mismatched_projects:
-        return
-
-    if has_pre_imagery:
-        message = gettext(
-            "Cannot add pre-event imagery, because these projects without pre-event imagery use a tutorial"
-            " created for this project: %s",
-        )
-    else:
-        message = gettext(
-            "Cannot remove pre-event imagery, because these projects with pre-event imagery use a tutorial"
-            " created for this project: %s",
-        )
-    raise serializers.ValidationError({"project_type_specifics": message % ", ".join(mismatched_projects)})
+    error_type = pydantic_core.PydanticCustomError(
+        "tutorial_field_changed",
+        gettext("Cannot be changed, because these tutorials were created for this project: {tutorials}"),  # type: ignore[reportArgumentType]
+        {"tutorials": ", ".join(f"'{name}'" for name in tutorial_names)},
+    )
+    pydantic_error = pydantic_core.ValidationError.from_exception_data(
+        "project_type_specifics",
+        [pydantic_core.InitErrorDetails(type=error_type, loc=(field,), input=None) for field in changed_fields],
+    )
+    raise handle_pydantic_validation_error("project_type_specifics", pydantic_error)
 
 
 # NOTE: Make sure this matches with the strawberry Input ./graphql/inputs.py
@@ -399,7 +403,8 @@ class ProjectUpdateSerializer(UserResourceSerializer[Project]):
         project_type_specifics = attrs.get("project_type_specifics", self.instance.project_type_specifics)
         tutorial = attrs.get("tutorial", self.instance.tutorial)
         _validate_tutorial_pre_imagery(self.instance, tutorial, project_type_specifics)
-        _validate_pre_imagery_of_tutorial_users(self.instance, project_type_specifics)
+        if "project_type_specifics" in attrs:
+            _validate_tutorial_fields_of_project_with_tutorials(self.instance, attrs["project_type_specifics"])
         return super().validate(attrs)
 
     @typing.override
