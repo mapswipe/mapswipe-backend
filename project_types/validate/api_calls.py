@@ -135,18 +135,23 @@ def get_object_count_from_ohsome(aoi: dict[str, Any], ohsome_filter: PydanticLon
     return int(values[0])
 
 
+def _read_ohsome_parquet(content: bytes, columns: tuple[str, ...]) -> pa.Table:
+    """Read the given columns of an ohsome parquet response."""
+    column_names = pq.read_schema(pa.BufferReader(content)).names
+    missing_columns = [column for column in columns if column not in column_names]
+    if missing_columns:
+        logger.warning("ohsome parquet is missing expected columns: %s", missing_columns)
+        raise ValidateApiCallError(f"OHSOME response is missing expected columns: {missing_columns}")
+    return pq.read_table(pa.BufferReader(content), columns=list(columns))
+
+
 def parquet_to_feature_collection(content: bytes) -> dict[str, Any]:
     """Convert an ohsome parquet extraction into a GeoJSON FeatureCollection.
 
     The property names become columns of the public task CSV export, so renaming one
     changes that export.
     """
-    table = pq.read_table(pa.BufferReader(content))
-
-    missing_columns = [column for column in OHSOME_REQUIRED_COLUMNS if column not in table.column_names]
-    if missing_columns:
-        logger.warning("ohsome parquet is missing expected columns: %s", missing_columns)
-        raise ValidateApiCallError(f"OHSOME response is missing expected columns: {missing_columns}")
+    table = _read_ohsome_parquet(content, OHSOME_REQUIRED_COLUMNS)
 
     features: list[dict[str, Any]] = [
         {
@@ -168,7 +173,7 @@ def parquet_to_feature_collection(content: bytes) -> dict[str, Any]:
                 "userid": row["user_id"],
             },
         }
-        for row in table.select(OHSOME_REQUIRED_COLUMNS).to_pylist()
+        for row in table.to_pylist()
     ]
 
     return {"type": "FeatureCollection", "features": features}
@@ -180,12 +185,7 @@ def parquet_to_changeset_tags(content: bytes) -> dict[int, dict[str, str | None]
     Every contribution of a changeset has the same changeset tags, so one row per changeset
     is read.
     """
-    table = pq.read_table(pa.BufferReader(content))
-
-    missing_columns = [column for column in OHSOME_CONTRIBUTIONS_REQUIRED_COLUMNS if column not in table.column_names]
-    if missing_columns:
-        logger.warning("ohsome contributions parquet is missing expected columns: %s", missing_columns)
-        raise ValidateApiCallError(f"OHSOME response is missing expected columns: {missing_columns}")
+    table = _read_ohsome_parquet(content, OHSOME_CONTRIBUTIONS_REQUIRED_COLUMNS)
 
     changeset_ids = table["changeset_id"].combine_chunks()
     changesets = table.take(pc.index_in(pc.unique(changeset_ids), value_set=changeset_ids))  # type: ignore[reportAttributeAccessIssue]
