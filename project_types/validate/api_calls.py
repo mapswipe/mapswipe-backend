@@ -43,6 +43,11 @@ OHSOME_CONTRIBUTIONS_REQUIRED_COLUMNS = (
 # well below the 413 limit.
 OHSOME_CHANGESET_PAGE_SIZE = 10_000
 
+OHSOME_ERROR_REASONS = {
+    413: "filter too large",
+    429: "rate limit reached",
+}
+
 logger = logging.getLogger(__name__)
 
 
@@ -105,7 +110,8 @@ def _ohsome_post(path: str, payload: dict[str, Any]) -> requests.Response:
 
     if response.status_code != 200:
         logger.warning(
-            "ohsome request failed: check for errors in filter or geometries",
+            "ohsome request failed: %s",
+            OHSOME_ERROR_REASONS.get(response.status_code, "check for errors in filter or geometries"),
             extra=log_extra_response(response=response),
         )
         raise ValidateApiCallError
@@ -267,17 +273,21 @@ def add_changeset_tags(
     )
 
     changeset_tags: dict[int, dict[str, str | None]] = {}
-    for i, (start_datetime, changeset_ids) in enumerate(pages):
-        response = _ohsome_post(
-            OHSOME_EXTRACTION_CONTRIBUTIONS_PATH,
-            {
-                "aoi": aoi,
-                "filter": f"({ohsome_filter}) and changeset:({','.join(map(str, changeset_ids))})",
-                "time": {"start": start_datetime, "end": "latest"},
-            },
-        )
-        changeset_tags.update(parquet_to_changeset_tags(response.content))
-        logger.info("finished page %s/%s", i + 1, len(pages))
+    for page_number, (start_datetime, paged_changeset_ids) in enumerate(pages, start=1):
+        try:
+            response = _ohsome_post(
+                OHSOME_EXTRACTION_CONTRIBUTIONS_PATH,
+                {
+                    "aoi": aoi,
+                    "filter": f"({ohsome_filter}) and changeset:({','.join(map(str, paged_changeset_ids))})",
+                    "time": {"start": start_datetime, "end": "latest"},
+                },
+            )
+            changeset_tags.update(parquet_to_changeset_tags(response.content))
+        except ValidateApiCallError:
+            logger.warning("ohsome contributions page %s/%s failed", page_number, len(pages))
+            raise
+        logger.info("finished page %s/%s", page_number, len(pages))
 
     unresolved = 0
     for feature in feature_collection["features"]:
@@ -291,7 +301,11 @@ def add_changeset_tags(
         properties["editor"] = remove_troublesome_chars(tags.get("created_by"))
 
     if unresolved:
-        logger.warning("%s features have no contribution in the ohsome contributions extraction", unresolved)
+        logger.warning(
+            "%s of %s features have no changeset in the ohsome contributions extraction",
+            unresolved,
+            len(feature_collection["features"]),
+        )
 
     return feature_collection
 
