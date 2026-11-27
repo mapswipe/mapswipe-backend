@@ -386,6 +386,22 @@ class TestValidateObjectSourceTestMutation(TestCase):
         assert project.aoi_geometry.geometry.extent == (85.30, 27.70, 85.31, 27.71)
         assert project.total_area == pytest.approx(asset.asset_type_specifics["area"])
 
+    def test_save_refuses_aoi_geometry_that_is_not_an_aoi_asset_of_the_project(self):
+        self.force_login(self.user)
+        project = self._create_project()
+        other_project_asset = self._upload_aoi(self._create_project())
+        cover_image = self._upload_aoi(project)
+        cover_image.input_type = ProjectAssetInputTypeEnum.COVER_IMAGE
+        cover_image.save(update_fields=["input_type"])
+
+        project_type_specifics = project.project_type_specifics
+
+        for asset in (other_project_asset, cover_image):
+            resp = self._save(project, {**TM_SOURCE, "aoiGeometry": str(asset.pk)})
+            assert not resp["ok"]
+            assert [error["field"] for error in resp["errors"]] == ["projectTypeSpecifics"]
+            assert project.project_type_specifics == project_type_specifics
+
     def test_aoi_geometry_asset_excludes_marked_as_deleted_by_default(self):
         self.force_login(self.user)
         project = self._create_project()
