@@ -20,6 +20,7 @@ OHSOME_EXTRACTION_CONTRIBUTIONS_PATH = "extraction/contributions.parquet"
 # NOTE: The API requires an explicit time. "latest" is the current snapshot.
 OHSOME_SNAPSHOT_TIME = "latest"
 OHSOME_EARLIEST_TIME = "earliest"
+OHSOME_TIMESTAMP_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 
 OHSOME_REQUIRED_COLUMNS = (
     "osm_type",
@@ -79,7 +80,7 @@ def _format_ohsome_timestamp(value: datetime.datetime | None) -> str | None:
     """Format a timestamp for the task CSV export."""
     if value is None:
         return None
-    return value.strftime("%Y-%m-%dT%H:%M:%SZ")
+    return value.strftime(OHSOME_TIMESTAMP_FORMAT)
 
 
 def _ohsome_post(path: str, payload: dict[str, Any]) -> requests.Response:
@@ -213,7 +214,7 @@ def parquet_to_changeset_tags(content: bytes) -> dict[int, dict[str, str | None]
 def _edit_order(last_edit: str | None) -> tuple[bool, str]:
     """Order a missing lastEdit before every timestamp.
 
-    lastEdit is "%Y-%m-%dT%H:%M:%SZ", so it sorts as text, and is truncated to the second, so
+    lastEdit is OHSOME_TIMESTAMP_FORMAT, so it sorts as text, and is truncated to the second, so
     it is never later than the edit it comes from.
     """
     return (last_edit is not None, last_edit or "")
@@ -222,14 +223,16 @@ def _edit_order(last_edit: str | None) -> tuple[bool, str]:
 def _get_page_start_time(oldest_edit: str | None) -> str:
     if oldest_edit is None:
         return OHSOME_EARLIEST_TIME
-    return oldest_edit
+    # NOTE: The API docs do not say whether the start is inclusive, so start a second earlier
+    start_time = datetime.datetime.strptime(oldest_edit, OHSOME_TIMESTAMP_FORMAT) - datetime.timedelta(seconds=1)
+    return start_time.strftime(OHSOME_TIMESTAMP_FORMAT)
 
 
 def get_changeset_pages(feature_collection: dict[str, Any]) -> list[tuple[str, list[int]]]:
     """Split the changesets of the features into pages for the contributions extraction.
 
     Each page is a start time and up to OHSOME_CHANGESET_PAGE_SIZE changeset ids. The
-    changesets are ordered by their oldest edit, so each page starts at the oldest
+    changesets are ordered by their oldest edit, so each page starts just before the oldest
     edit_timestamp in it and requests no older history than it needs.
     """
     oldest_edit: dict[int, str | None] = {}

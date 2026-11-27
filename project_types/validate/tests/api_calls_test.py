@@ -362,12 +362,12 @@ class TestValidateProject(TestCase):
             ],
         }
 
-        assert get_changeset_pages(feature_collection) == [("2018-01-01T00:00:00Z", [300, 100, 200, 400])]
+        assert get_changeset_pages(feature_collection) == [("2017-12-31T23:59:59Z", [300, 100, 200, 400])]
 
         with patch("project_types.validate.api_calls.OHSOME_CHANGESET_PAGE_SIZE", 2):
             assert get_changeset_pages(feature_collection) == [
-                ("2018-01-01T00:00:00Z", [300, 100]),
-                ("2020-01-01T00:00:00Z", [200, 400]),
+                ("2017-12-31T23:59:59Z", [300, 100]),
+                ("2019-12-31T23:59:59Z", [200, 400]),
             ]
 
         assert get_changeset_pages({"type": "FeatureCollection", "features": []}) == []
@@ -419,7 +419,7 @@ class TestValidateProject(TestCase):
         assert called_kwargs["json"] == {
             "aoi": sample_aoi,
             "filter": "(building=* and geometry:polygon) and changeset:(300,100,200,400)",
-            "time": {"start": "2018-01-01T00:00:00Z", "end": "latest"},
+            "time": {"start": "2017-12-31T23:59:59Z", "end": "latest"},
         }
         assert called_kwargs["headers"]["Authorization"] == Config.OHSOME_API_KEY
 
@@ -466,8 +466,8 @@ class TestValidateProject(TestCase):
             result = add_changeset_tags({"type": "Polygon", "coordinates": []}, "building=*", feature_collection)
 
         assert [call[1]["json"]["time"]["start"] for call in mock_post.call_args_list] == [
-            "2019-01-01T00:00:00Z",
-            "2021-01-01T00:00:00Z",
+            "2018-12-31T23:59:59Z",
+            "2020-12-31T23:59:59Z",
         ]
         assert [feature["properties"]["comment"] for feature in result["features"]] == ["100", "200", "300"]
 
