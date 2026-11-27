@@ -341,6 +341,14 @@ class TestValidateProject(TestCase):
         with pytest.raises(ValidateApiCallError):
             parquet_to_changeset_tags(buffer.getvalue())
 
+    def test_parquet_to_changeset_tags_not_a_map(self):
+        table = pa.table({"changeset_id": [100], "changeset_tags": ['{"comment": "Add buildings"}']})
+        buffer = io.BytesIO()
+        pq.write_table(table, buffer)
+
+        with pytest.raises(ValidateApiCallError):
+            parquet_to_changeset_tags(buffer.getvalue())
+
     def test_get_changeset_pages(self):
         feature_collection = {
             "type": "FeatureCollection",
@@ -469,6 +477,18 @@ class TestValidateProject(TestCase):
 
         assert result["features"] == []
         mock_post.assert_not_called()
+
+    @patch("requests.post")
+    def test_unreadable_parquet(self, mock_post):  # type: ignore[reportMissingParameterType]
+        mock_response = MagicMock()
+        mock_response.status_code = 200
+        mock_post.return_value = mock_response
+
+        truncated = self.build_ohsome_parquet()[:-10]
+        for content in [b"", b"<html>Bad gateway</html>", truncated]:
+            mock_response.content = content
+            with pytest.raises(ValidateApiCallError):
+                get_objects_from_ohsome({"type": "Polygon", "coordinates": []}, "building=*")
 
     @patch("requests.post")
     def test_add_changeset_tags_errors(self, mock_post):  # type: ignore[reportMissingParameterType]

@@ -137,12 +137,16 @@ def get_object_count_from_ohsome(aoi: dict[str, Any], ohsome_filter: PydanticLon
 
 def _read_ohsome_parquet(content: bytes, columns: tuple[str, ...]) -> pa.Table:
     """Read the given columns of an ohsome parquet response."""
-    column_names = pq.read_schema(pa.BufferReader(content)).names
-    missing_columns = [column for column in columns if column not in column_names]
-    if missing_columns:
-        logger.warning("ohsome parquet is missing expected columns: %s", missing_columns)
-        raise ValidateApiCallError(f"OHSOME response is missing expected columns: {missing_columns}")
-    return pq.read_table(pa.BufferReader(content), columns=list(columns))
+    try:
+        column_names = pq.read_schema(pa.BufferReader(content)).names
+        missing_columns = [column for column in columns if column not in column_names]
+        if missing_columns:
+            logger.warning("ohsome parquet is missing expected columns: %s", missing_columns)
+            raise ValidateApiCallError(f"OHSOME response is missing expected columns: {missing_columns}")
+        return pq.read_table(pa.BufferReader(content), columns=list(columns))
+    except pa.ArrowException as e:
+        logger.warning("ohsome response is not a readable parquet: %s", e)
+        raise ValidateApiCallError("OHSOME response is not a readable parquet") from e
 
 
 def parquet_to_feature_collection(content: bytes) -> dict[str, Any]:
@@ -186,6 +190,11 @@ def parquet_to_changeset_tags(content: bytes) -> dict[int, dict[str, str | None]
     is read.
     """
     table = _read_ohsome_parquet(content, OHSOME_CONTRIBUTIONS_REQUIRED_COLUMNS)
+
+    changeset_tags_type = table.schema.field("changeset_tags").type
+    if not pa.types.is_map(changeset_tags_type):
+        logger.warning("ohsome changeset_tags column is not a map: %s", changeset_tags_type)
+        raise ValidateApiCallError("OHSOME response changeset_tags column is not a map")
 
     changeset_ids = table["changeset_id"].combine_chunks()
     changesets = table.take(pc.index_in(pc.unique(changeset_ids), value_set=changeset_ids))  # type: ignore[reportAttributeAccessIssue]
