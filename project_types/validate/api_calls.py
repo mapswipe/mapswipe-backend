@@ -1,6 +1,7 @@
 import datetime
 import json
 import logging
+import time
 from typing import Any
 
 import pyarrow as pa  # type: ignore[reportMissingTypeStubs]
@@ -48,6 +49,12 @@ OHSOME_ERROR_REASONS = {
     429: "rate limit reached",
 }
 
+# FIXME(tnagorra): Need to check what the timeout should be
+OHSOME_TIMEOUT_SECONDS = 100
+# NOTE: Every retry counts against the API key limits of 15 requests a minute and 250 a day
+OHSOME_RETRIES = 2
+OHSOME_RETRY_BACKOFF_SECONDS = 5
+
 logger = logging.getLogger(__name__)
 
 
@@ -88,6 +95,20 @@ def _format_ohsome_timestamp(value: datetime.datetime | None) -> str | None:
     return value.strftime(OHSOME_TIMESTAMP_FORMAT)
 
 
+def _post_with_retries(url: str, payload: dict[str, Any], headers: dict[str, str]) -> requests.Response:
+    """POST, retrying a timeout or a 5xx response."""
+    for retry in range(1, OHSOME_RETRIES + 1):
+        try:
+            response = requests.post(url, json=payload, headers=headers, timeout=OHSOME_TIMEOUT_SECONDS)
+            if response.status_code < 500:
+                return response
+            logger.warning("ohsome request failed with %s, retry %s/%s", response.status_code, retry, OHSOME_RETRIES)
+        except requests.exceptions.Timeout:
+            logger.warning("ohsome request timed out, retry %s/%s", retry, OHSOME_RETRIES)
+        time.sleep(OHSOME_RETRY_BACKOFF_SECONDS * retry)
+    return requests.post(url, json=payload, headers=headers, timeout=OHSOME_TIMEOUT_SECONDS)
+
+
 def _ohsome_post(path: str, payload: dict[str, Any]) -> requests.Response:
     """POST a JSON body to the ohsome API and return the raw response."""
     url = Config.OHSOME_API_LINK + path
@@ -101,9 +122,8 @@ def _ohsome_post(path: str, payload: dict[str, Any]) -> requests.Response:
     # NOTE: A contributions filter lists up to OHSOME_CHANGESET_PAGE_SIZE changesets
     logger.info("Filter: %.500s", payload.get("filter"))
 
-    # FIXME(tnagorra): Need to check what the timeout should be
     try:
-        response = requests.post(url, json=payload, headers=headers, timeout=100)
+        response = _post_with_retries(url, payload, headers)
     except requests.exceptions.Timeout as e:
         logger.warning("ohsome request timed out: %s", path)
         raise ValidateApiCallError("OHSOME request timed out.") from e

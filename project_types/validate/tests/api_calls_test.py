@@ -6,6 +6,7 @@ from unittest.mock import MagicMock, patch
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
+import requests
 from django.contrib.gis.geos import GEOSGeometry
 
 from main.config import Config
@@ -138,6 +139,7 @@ class TestValidateProject(TestCase):
 
         assert get_object_count_from_ohsome({"type": "Polygon", "coordinates": []}, "building=*") is None
 
+    @patch("project_types.validate.api_calls.time.sleep", MagicMock())
     @patch("requests.post")
     def test_get_object_count_from_ohsome_errors(self, mock_post):  # type: ignore[reportMissingParameterType]
         mock_response = MagicMock()
@@ -148,6 +150,31 @@ class TestValidateProject(TestCase):
             mock_response.status_code = status_code
             with pytest.raises(ValidateApiCallError):
                 get_object_count_from_ohsome({"type": "Polygon", "coordinates": []}, "building=*")
+
+    @patch("project_types.validate.api_calls.time.sleep")
+    @patch("requests.post")
+    def test_ohsome_retries(self, mock_post, mock_sleep):  # type: ignore[reportMissingParameterType]
+        ok_response = MagicMock(status_code=200)
+        ok_response.json.return_value = {"result": {"timestamp": ["2026-09-07T07:05:05Z"], "value": [5]}}
+
+        mock_post.side_effect = [MagicMock(status_code=503), requests.exceptions.Timeout(), ok_response]
+        assert get_object_count_from_ohsome({"type": "Polygon", "coordinates": []}, "building=*") == 5
+        assert mock_post.call_count == 3
+        assert [call[0][0] for call in mock_sleep.call_args_list] == [5, 10]
+
+        for failure in [MagicMock(status_code=502), requests.exceptions.Timeout()]:
+            mock_post.reset_mock()
+            mock_post.side_effect = [failure] * 3
+            with pytest.raises(ValidateApiCallError):
+                get_object_count_from_ohsome({"type": "Polygon", "coordinates": []}, "building=*")
+            assert mock_post.call_count == 3
+
+        # NOTE: A 4xx response is not retried
+        mock_post.reset_mock()
+        mock_post.side_effect = [MagicMock(status_code=429)]
+        with pytest.raises(ValidateApiCallError):
+            get_object_count_from_ohsome({"type": "Polygon", "coordinates": []}, "building=*")
+        assert mock_post.call_count == 1
 
     @staticmethod
     def build_ohsome_parquet(rows: list[dict[str, typing.Any]] | None = None) -> bytes:
@@ -236,6 +263,7 @@ class TestValidateProject(TestCase):
         assert properties["username"] == "Shyam Bahadur"
         assert properties["osmId"] == "relation/42"
 
+    @patch("project_types.validate.api_calls.time.sleep", MagicMock())
     @patch("requests.post")
     @patch("project_types.validate.api_calls.add_changeset_tags")
     def test_get_objects_from_ohsome(self, mock_add_changeset_tags, mock_post):  # type: ignore[reportMissingParameterType]
@@ -490,6 +518,7 @@ class TestValidateProject(TestCase):
             with pytest.raises(ValidateApiCallError):
                 get_objects_from_ohsome({"type": "Polygon", "coordinates": []}, "building=*")
 
+    @patch("project_types.validate.api_calls.time.sleep", MagicMock())
     @patch("requests.post")
     def test_add_changeset_tags_errors(self, mock_post):  # type: ignore[reportMissingParameterType]
         feature_collection = {"features": [self.build_feature(1, 100, "2019-01-01T00:00:00Z")]}
