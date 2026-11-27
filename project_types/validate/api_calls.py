@@ -4,6 +4,7 @@ import logging
 from typing import Any
 
 import pyarrow as pa  # type: ignore[reportMissingTypeStubs]
+import pyarrow.compute as pc  # type: ignore[reportMissingTypeStubs]
 import pyarrow.parquet as pq  # type: ignore[reportMissingTypeStubs]
 import requests
 from django.contrib.gis.geos import GEOSGeometry
@@ -32,8 +33,6 @@ OHSOME_REQUIRED_COLUMNS = (
 )
 
 OHSOME_CONTRIBUTIONS_REQUIRED_COLUMNS = (
-    "osm_type",
-    "osm_id",
     "changeset_id",
     "changeset_tags",
 )
@@ -175,15 +174,11 @@ def parquet_to_feature_collection(content: bytes) -> dict[str, Any]:
     return {"type": "FeatureCollection", "features": features}
 
 
-type ChangesetTagsKey = tuple[str, int]
+def parquet_to_changeset_tags(content: bytes) -> dict[int, dict[str, str | None]]:
+    """Read the changeset tags of an ohsome contributions extraction, keyed by changeset id.
 
-
-def parquet_to_changeset_tags(content: bytes) -> dict[ChangesetTagsKey, dict[str, str | None]]:
-    """Read the changeset tags of an ohsome contributions extraction.
-
-    Keyed by osmId ("way/123") and changesetId, the properties a feature of the features
-    extraction carries. Every contribution of a changeset has the same changeset tags, so
-    which of an object's contributions in a changeset is kept does not matter.
+    Every contribution of a changeset has the same changeset tags, so one row per changeset
+    is read.
     """
     table = pq.read_table(pa.BufferReader(content))
 
@@ -192,12 +187,16 @@ def parquet_to_changeset_tags(content: bytes) -> dict[ChangesetTagsKey, dict[str
         logger.warning("ohsome contributions parquet is missing expected columns: %s", missing_columns)
         raise ValidateApiCallError(f"OHSOME response is missing expected columns: {missing_columns}")
 
+    changeset_ids = table["changeset_id"].combine_chunks()
+    changesets = table.take(pc.index_in(pc.unique(changeset_ids), value_set=changeset_ids))  # type: ignore[reportAttributeAccessIssue]
     return {
-        (f"{row['osm_type']}/{row['osm_id']}", row["changeset_id"]): (
-            # NOTE: pyarrow reads a map column as a list of (key, value) pairs
-            dict(row["changeset_tags"] or [])
+        # NOTE: pyarrow reads a map column as a list of (key, value) pairs
+        changeset_id: dict(changeset_tags or [])
+        for changeset_id, changeset_tags in zip(
+            changesets["changeset_id"].to_pylist(),
+            changesets["changeset_tags"].to_pylist(),
+            strict=True,
         )
-        for row in table.select(OHSOME_CONTRIBUTIONS_REQUIRED_COLUMNS).to_pylist()
     }
 
 
@@ -233,7 +232,7 @@ def add_changeset_tags(
 
     The features extraction has no changeset tags. The contributions extraction has them, so
     the contributions with the same aoi and filter, limited to the changesets of the features,
-    are joined to the features on osmId and changesetId.
+    are joined to the features on changesetId.
     """
     pages = get_changeset_pages(feature_collection)
     logger.info(
@@ -242,7 +241,7 @@ def add_changeset_tags(
         len(pages),
     )
 
-    changeset_tags: dict[ChangesetTagsKey, dict[str, str | None]] = {}
+    changeset_tags: dict[int, dict[str, str | None]] = {}
     for i, (start_datetime, changeset_ids) in enumerate(pages):
         response = _ohsome_post(
             OHSOME_EXTRACTION_CONTRIBUTIONS_PATH,
@@ -258,7 +257,7 @@ def add_changeset_tags(
     unresolved = 0
     for feature in feature_collection["features"]:
         properties = feature["properties"]
-        tags = changeset_tags.get((properties["osmId"], int(properties["changesetId"])))
+        tags = changeset_tags.get(int(properties["changesetId"]))
         if tags is None:
             # NOTE: comment and editor stay None
             unresolved += 1

@@ -320,13 +320,15 @@ class TestValidateProject(TestCase):
                 self.build_contribution(1, 100, {"comment": "Add buildings", "created_by": "iD 2.20"}),
                 self.build_contribution(2, 200, {"source": "Bing"}),
                 self.build_contribution(3, 300, None),
+                # NOTE: Another contribution of changeset 100 carries the same changeset tags
+                self.build_contribution(4, 100, {"comment": "Add buildings", "created_by": "iD 2.20"}),
             ],
         )
 
         assert parquet_to_changeset_tags(content) == {
-            ("way/1", 100): {"comment": "Add buildings", "created_by": "iD 2.20"},
-            ("way/2", 200): {"source": "Bing"},
-            ("way/3", 300): {},
+            100: {"comment": "Add buildings", "created_by": "iD 2.20"},
+            200: {"source": "Bing"},
+            300: {},
         }
 
     def test_parquet_to_changeset_tags_missing_column(self):
@@ -396,7 +398,7 @@ class TestValidateProject(TestCase):
                 self.build_contribution(1, 50, {"comment": "Old", "created_by": "Potlatch"}),
                 self.build_contribution(2, 200, {"source": "Bing"}),
                 # NOTE: Another object of changeset 300; the feature's own contribution is missing
-                self.build_contribution(99, 300, {"comment": "Other object", "created_by": "iD"}),
+                self.build_contribution(99, 300, {"comment": "Add roads", "created_by": "iD"}),
             ],
         )
         mock_post.return_value = mock_response
@@ -417,8 +419,8 @@ class TestValidateProject(TestCase):
             ("Its a school", "JOSM/1.5"),
             # NOTE: The changeset has no comment or created_by tag
             (None, None),
-            # NOTE: Joined on osmId and changesetId, not changesetId alone
-            (None, None),
+            # NOTE: Joined on changesetId alone
+            ("Add roads", "iD"),
             # NOTE: No contribution returned
             (None, None),
         ]
