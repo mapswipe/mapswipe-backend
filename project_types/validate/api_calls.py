@@ -19,6 +19,7 @@ OHSOME_EXTRACTION_CONTRIBUTIONS_PATH = "extraction/contributions.parquet"
 
 # NOTE: The API requires an explicit time. "latest" is the current snapshot.
 OHSOME_SNAPSHOT_TIME = "latest"
+OHSOME_EARLIEST_TIME = "earliest"
 
 OHSOME_REQUIRED_COLUMNS = (
     "osm_type",
@@ -209,6 +210,21 @@ def parquet_to_changeset_tags(content: bytes) -> dict[int, dict[str, str | None]
     }
 
 
+def _edit_order(last_edit: str | None) -> tuple[bool, str]:
+    """Order a missing lastEdit before every timestamp.
+
+    lastEdit is "%Y-%m-%dT%H:%M:%SZ", so it sorts as text, and is truncated to the second, so
+    it is never later than the edit it comes from.
+    """
+    return (last_edit is not None, last_edit or "")
+
+
+def _get_page_start_time(oldest_edit: str | None) -> str:
+    if oldest_edit is None:
+        return OHSOME_EARLIEST_TIME
+    return oldest_edit
+
+
 def get_changeset_pages(feature_collection: dict[str, Any]) -> list[tuple[str, list[int]]]:
     """Split the changesets of the features into pages for the contributions extraction.
 
@@ -216,18 +232,15 @@ def get_changeset_pages(feature_collection: dict[str, Any]) -> list[tuple[str, l
     changesets are ordered by their oldest edit, so each page starts at the oldest
     edit_timestamp in it and requests no older history than it needs.
     """
-    # NOTE: An empty string sorts before every timestamp and is requested as "earliest"
-    oldest_edit: dict[int, str] = {}
+    oldest_edit: dict[int, str | None] = {}
     for feature in feature_collection["features"]:
         changeset_id = int(feature["properties"]["changesetId"])
-        # NOTE: lastEdit is "%Y-%m-%dT%H:%M:%SZ", so it sorts as text, and is truncated to the
-        # second, so it is never later than the edit it comes from
-        last_edit = feature["properties"]["lastEdit"] or ""
-        oldest_edit[changeset_id] = min(oldest_edit.get(changeset_id, last_edit), last_edit)
+        last_edit = feature["properties"]["lastEdit"]
+        oldest_edit[changeset_id] = min(oldest_edit.get(changeset_id, last_edit), last_edit, key=_edit_order)
 
-    changeset_ids = sorted(oldest_edit, key=lambda changeset_id: (oldest_edit[changeset_id], changeset_id))
+    changeset_ids = sorted(oldest_edit, key=lambda changeset_id: (_edit_order(oldest_edit[changeset_id]), changeset_id))
     return [
-        (oldest_edit[paged_changeset_ids[0]] or "earliest", paged_changeset_ids)
+        (_get_page_start_time(oldest_edit[paged_changeset_ids[0]]), paged_changeset_ids)
         for paged_changeset_ids in chunks(changeset_ids, OHSOME_CHANGESET_PAGE_SIZE)
     ]
 
