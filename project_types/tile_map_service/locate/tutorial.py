@@ -21,6 +21,11 @@ class LocateTutorial(
 ):
     project_property_class = LocateProjectProperty
     tutorial_task_property_class = LocateTutorialTaskProperty
+    project_property_fields = (
+        "tile_server_property",
+        "zoom_level",
+        "sub_grid_size",
+    )
 
     def __init__(self, tutorial: Tutorial):
         super().__init__(tutorial)

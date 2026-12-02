@@ -43,6 +43,8 @@ class BaseTutorial[
 ](ABC):
     project_property_class: type[ProjectPropertyTypeVar]
     tutorial_task_property_class: type[TutorialTaskPropertyTypeVar]
+    project_property_fields: tuple[str, ...]
+    """Fields of the project property that the tutorial reads."""
 
     def __init__(self, tutorial: Tutorial):
         self.tutorial = tutorial
@@ -51,6 +53,24 @@ class BaseTutorial[
         )
 
         self.firebase_helper = Config.FIREBASE_HELPER
+
+    @classmethod
+    def get_changed_project_property_fields(
+        cls,
+        old_project_type_specifics: dict[str, typing.Any] | None,
+        new_project_type_specifics: dict[str, typing.Any] | None,
+    ) -> list[str]:
+        # NOTE: A tutorial cannot be built from project_type_specifics that are missing or invalid
+        try:
+            old_property = cls.project_property_class.model_validate(old_project_type_specifics)
+        except ValueError:
+            return []
+        if new_project_type_specifics is None:
+            return list(cls.project_property_fields)
+        new_property = cls.project_property_class.model_validate(new_project_type_specifics)
+        return [
+            field for field in cls.project_property_fields if getattr(old_property, field) != getattr(new_property, field)
+        ]
 
     @classmethod
     def _inheritance_checks(cls):
@@ -63,6 +83,7 @@ class BaseTutorial[
         for attr_name in [
             "project_property_class",
             "tutorial_task_property_class",
+            "project_property_fields",
         ]:
             if getattr(cls, attr_name, None) is None:
                 missing_fields.append(attr_name)

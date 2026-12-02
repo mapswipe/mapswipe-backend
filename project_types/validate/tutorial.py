@@ -31,6 +31,12 @@ class ValidateTutorial(
 ):
     project_property_class = ValidateProjectProperty
     tutorial_task_property_class = ValidateTutorialTaskProperty
+    project_property_fields = (
+        "tile_server_property",
+        "has_pre_imagery",
+        "pre_event_tile_server_property",
+        "custom_options",
+    )
 
     def __init__(self, tutorial: Tutorial):
         super().__init__(tutorial)
