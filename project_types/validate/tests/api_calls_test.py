@@ -6,6 +6,7 @@ from unittest.mock import MagicMock, patch
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
+import requests
 from django.contrib.gis.geos import GEOSGeometry
 
 from main.config import Config
@@ -138,6 +139,7 @@ class TestValidateProject(TestCase):
 
         assert get_object_count_from_ohsome({"type": "Polygon", "coordinates": []}, "building=*") is None
 
+    @patch("project_types.validate.api_calls.time.sleep", MagicMock())
     @patch("requests.post")
     def test_get_object_count_from_ohsome_errors(self, mock_post):  # type: ignore[reportMissingParameterType]
         mock_response = MagicMock()
@@ -148,6 +150,31 @@ class TestValidateProject(TestCase):
             mock_response.status_code = status_code
             with pytest.raises(ValidateApiCallError):
                 get_object_count_from_ohsome({"type": "Polygon", "coordinates": []}, "building=*")
+
+    @patch("project_types.validate.api_calls.time.sleep")
+    @patch("requests.post")
+    def test_ohsome_retries(self, mock_post, mock_sleep):  # type: ignore[reportMissingParameterType]
+        ok_response = MagicMock(status_code=200)
+        ok_response.json.return_value = {"result": {"timestamp": ["2026-09-07T07:05:05Z"], "value": [5]}}
+
+        mock_post.side_effect = [MagicMock(status_code=503), requests.exceptions.Timeout(), ok_response]
+        assert get_object_count_from_ohsome({"type": "Polygon", "coordinates": []}, "building=*") == 5
+        assert mock_post.call_count == 3
+        assert [call[0][0] for call in mock_sleep.call_args_list] == [5, 10]
+
+        for failure in [MagicMock(status_code=502), requests.exceptions.Timeout()]:
+            mock_post.reset_mock()
+            mock_post.side_effect = [failure] * 3
+            with pytest.raises(ValidateApiCallError):
+                get_object_count_from_ohsome({"type": "Polygon", "coordinates": []}, "building=*")
+            assert mock_post.call_count == 3
+
+        # NOTE: A 4xx response is not retried
+        mock_post.reset_mock()
+        mock_post.side_effect = [MagicMock(status_code=429)]
+        with pytest.raises(ValidateApiCallError):
+            get_object_count_from_ohsome({"type": "Polygon", "coordinates": []}, "building=*")
+        assert mock_post.call_count == 1
 
     @staticmethod
     def build_ohsome_parquet(rows: list[dict[str, typing.Any]] | None = None) -> bytes:
@@ -236,6 +263,7 @@ class TestValidateProject(TestCase):
         assert properties["username"] == "Shyam Bahadur"
         assert properties["osmId"] == "relation/42"
 
+    @patch("project_types.validate.api_calls.time.sleep", MagicMock())
     @patch("requests.post")
     @patch("project_types.validate.api_calls.add_changeset_tags")
     def test_get_objects_from_ohsome(self, mock_add_changeset_tags, mock_post):  # type: ignore[reportMissingParameterType]
@@ -320,13 +348,15 @@ class TestValidateProject(TestCase):
                 self.build_contribution(1, 100, {"comment": "Add buildings", "created_by": "iD 2.20"}),
                 self.build_contribution(2, 200, {"source": "Bing"}),
                 self.build_contribution(3, 300, None),
+                # NOTE: Another contribution of changeset 100 carries the same changeset tags
+                self.build_contribution(4, 100, {"comment": "Add buildings", "created_by": "iD 2.20"}),
             ],
         )
 
         assert parquet_to_changeset_tags(content) == {
-            ("way/1", 100): {"comment": "Add buildings", "created_by": "iD 2.20"},
-            ("way/2", 200): {"source": "Bing"},
-            ("way/3", 300): {},
+            100: {"comment": "Add buildings", "created_by": "iD 2.20"},
+            200: {"source": "Bing"},
+            300: {},
         }
 
     def test_parquet_to_changeset_tags_missing_column(self):
@@ -335,6 +365,14 @@ class TestValidateProject(TestCase):
         table = pq.read_table(pa.BufferReader(content))
         buffer = io.BytesIO()
         pq.write_table(table.drop_columns(["changeset_tags"]), buffer)
+
+        with pytest.raises(ValidateApiCallError):
+            parquet_to_changeset_tags(buffer.getvalue())
+
+    def test_parquet_to_changeset_tags_not_a_map(self):
+        table = pa.table({"changeset_id": [100], "changeset_tags": ['{"comment": "Add buildings"}']})
+        buffer = io.BytesIO()
+        pq.write_table(table, buffer)
 
         with pytest.raises(ValidateApiCallError):
             parquet_to_changeset_tags(buffer.getvalue())
@@ -352,12 +390,12 @@ class TestValidateProject(TestCase):
             ],
         }
 
-        assert get_changeset_pages(feature_collection) == [("2018-01-01T00:00:00Z", [300, 100, 200, 400])]
+        assert get_changeset_pages(feature_collection) == [("2017-12-31T23:59:59Z", [300, 100, 200, 400])]
 
         with patch("project_types.validate.api_calls.OHSOME_CHANGESET_PAGE_SIZE", 2):
             assert get_changeset_pages(feature_collection) == [
-                ("2018-01-01T00:00:00Z", [300, 100]),
-                ("2020-01-01T00:00:00Z", [200, 400]),
+                ("2017-12-31T23:59:59Z", [300, 100]),
+                ("2019-12-31T23:59:59Z", [200, 400]),
             ]
 
         assert get_changeset_pages({"type": "FeatureCollection", "features": []}) == []
@@ -396,7 +434,7 @@ class TestValidateProject(TestCase):
                 self.build_contribution(1, 50, {"comment": "Old", "created_by": "Potlatch"}),
                 self.build_contribution(2, 200, {"source": "Bing"}),
                 # NOTE: Another object of changeset 300; the feature's own contribution is missing
-                self.build_contribution(99, 300, {"comment": "Other object", "created_by": "iD"}),
+                self.build_contribution(99, 300, {"comment": "Add roads", "created_by": "iD"}),
             ],
         )
         mock_post.return_value = mock_response
@@ -409,7 +447,7 @@ class TestValidateProject(TestCase):
         assert called_kwargs["json"] == {
             "aoi": sample_aoi,
             "filter": "(building=* and geometry:polygon) and changeset:(300,100,200,400)",
-            "time": {"start": "2018-01-01T00:00:00Z", "end": "latest"},
+            "time": {"start": "2017-12-31T23:59:59Z", "end": "latest"},
         }
         assert called_kwargs["headers"]["Authorization"] == Config.OHSOME_API_KEY
 
@@ -417,8 +455,8 @@ class TestValidateProject(TestCase):
             ("Its a school", "JOSM/1.5"),
             # NOTE: The changeset has no comment or created_by tag
             (None, None),
-            # NOTE: Joined on osmId and changesetId, not changesetId alone
-            (None, None),
+            # NOTE: Joined on changesetId alone
+            ("Add roads", "iD"),
             # NOTE: No contribution returned
             (None, None),
         ]
@@ -456,8 +494,8 @@ class TestValidateProject(TestCase):
             result = add_changeset_tags({"type": "Polygon", "coordinates": []}, "building=*", feature_collection)
 
         assert [call[1]["json"]["time"]["start"] for call in mock_post.call_args_list] == [
-            "2019-01-01T00:00:00Z",
-            "2021-01-01T00:00:00Z",
+            "2018-12-31T23:59:59Z",
+            "2020-12-31T23:59:59Z",
         ]
         assert [feature["properties"]["comment"] for feature in result["features"]] == ["100", "200", "300"]
 
@@ -468,6 +506,19 @@ class TestValidateProject(TestCase):
         assert result["features"] == []
         mock_post.assert_not_called()
 
+    @patch("requests.post")
+    def test_unreadable_parquet(self, mock_post):  # type: ignore[reportMissingParameterType]
+        mock_response = MagicMock()
+        mock_response.status_code = 200
+        mock_post.return_value = mock_response
+
+        truncated = self.build_ohsome_parquet()[:-10]
+        for content in [b"", b"<html>Bad gateway</html>", truncated]:
+            mock_response.content = content
+            with pytest.raises(ValidateApiCallError):
+                get_objects_from_ohsome({"type": "Polygon", "coordinates": []}, "building=*")
+
+    @patch("project_types.validate.api_calls.time.sleep", MagicMock())
     @patch("requests.post")
     def test_add_changeset_tags_errors(self, mock_post):  # type: ignore[reportMissingParameterType]
         feature_collection = {"features": [self.build_feature(1, 100, "2019-01-01T00:00:00Z")]}

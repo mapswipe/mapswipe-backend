@@ -410,10 +410,6 @@ class ValidateProject(
             raise base_project.ValidationException(
                 str(e) or "Failed to fetch data from OHSOME",
             ) from e
-        except requests.JSONDecodeError as e:
-            raise base_project.ValidationException(
-                "OHSOME did not respond with a valid JSON",
-            ) from e
 
         try:
             features = convert_json_dict_to_features(geojson_result)
