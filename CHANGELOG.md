@@ -1,5 +1,51 @@
 # Changelog
 
+## [0.5.0](https://github.com/mapswipe/mapswipe-backend/compare/v0.4.0..v0.5.0) - 2026-12-02
+### Changes:
+
+#### 🚀  Features
+
+- *(community-dashboard)* Add contributors by date to user group stats - ([496f176](https://github.com/mapswipe/mapswipe-backend/commit/496f1762374f974133c1d2619028d16333b8cce0))
+- *(filters)* Add firebase_id filter to manager dashboard filters - ([76c6666](https://github.com/mapswipe/mapswipe-backend/commit/76c666610b5d8719affd27269e6f93ed675cedab))
+- *(raster-tile)* Lower default max zoom of Bing and ESRI - ([3d43e88](https://github.com/mapswipe/mapswipe-backend/commit/3d43e8875b11958254fa6367d14ac9f2dafe3134))
+- *(raster-tile)* Validate zoom range of custom raster tile servers - ([a35f33c](https://github.com/mapswipe/mapswipe-backend/commit/a35f33cebfd3587388fe15b769f407998e92a594))
+- *(validate)* Keep object source tests from changing the project - ([abdd115](https://github.com/mapswipe/mapswipe-backend/commit/abdd115367fdfc3a89ec5fde7022a9171895b775))
+- *(validate)* Require a passed object source test before processing - ([2310322](https://github.com/mapswipe/mapswipe-backend/commit/2310322b9ba25dc9c377d3b531f09986e88eba89))
+- *(validate)* Store the AOI fetched by the object source tests - ([9e9d275](https://github.com/mapswipe/mapswipe-backend/commit/9e9d27596e5502767cb29e69160ca08045c99a86))
+- *(validate)* Read changeset tags from ohsome instead of OSMCha - ([1815ac2](https://github.com/mapswipe/mapswipe-backend/commit/1815ac2095c3e8d506589fd46c7899975e6df7fe))
+- *(validate)* Refuse a project and tutorial that disagree on pre-event imagery - ([dae1adf](https://github.com/mapswipe/mapswipe-backend/commit/dae1adf8ce80628677e494afef61bbc2e4b343e0))
+- *(validate)* Write saved zoom range of preset tile servers - ([1b4551f](https://github.com/mapswipe/mapswipe-backend/commit/1b4551f75959c5d9f6a75caa645669b33d4aed58))
+- *(validate)* Write zoom range of validate imagery layers - ([95a5133](https://github.com/mapswipe/mapswipe-backend/commit/95a5133260fdb26e668092bda7e0fb0c66070c13))
+- *(validate)* Write imagery to firebase by which layers are set - ([288265b](https://github.com/mapswipe/mapswipe-backend/commit/288265b51f13698d879888785c00376af12c7cd8))
+- *(validate)* Add optional pre-event tile server to project data - ([25753fa](https://github.com/mapswipe/mapswipe-backend/commit/25753fa12d4231398b167c53d572b94b88c30f30))
+
+#### 🐛 Bug Fixes
+
+- *(helm)* List tests/alpha.yaml explicitly for fugit snapshots - ([d6ca1b6](https://github.com/mapswipe/mapswipe-backend/commit/d6ca1b610baf1d58c03699c780b59bf6c755222d))
+- *(project)* Delete project geometry when its project is deleted - ([f8b01eb](https://github.com/mapswipe/mapswipe-backend/commit/f8b01eb7cf6a821dccea6fffb0f805e8e4bbc7d9))
+- *(project)* Stop geometry deletion from cascading to project - ([22ae51c](https://github.com/mapswipe/mapswipe-backend/commit/22ae51cf211dde0c95b34e304f1c68d91a0a15d7))
+- Fixup! feat(validate): write imagery to firebase by which layers are set - ([496bf93](https://github.com/mapswipe/mapswipe-backend/commit/496bf9371af40cf1d0d7e6f0ae5bac4aa8c0a751))
+- Fixup! feat(validate): write imagery to firebase by which layers are set - ([b1bac86](https://github.com/mapswipe/mapswipe-backend/commit/b1bac86a1101f6347aec11e13a097787a2a03569))
+
+#### ⚙️ Miscellaneous Tasks
+
+- *(firebase)* Use firebase image 0.3.4-dev - ([378771f](https://github.com/mapswipe/mapswipe-backend/commit/378771fe6337d6011a9c211572396b93c120e56a))
+- *(submodules)* Update assets and firebase to latest default branch - ([c5edebb](https://github.com/mapswipe/mapswipe-backend/commit/c5edebb8c145085cf4afc39736f76b3c237fcdbc))
+- *(validate)* Point the backend at the stable ohsome API v2 - ([d8c76eb](https://github.com/mapswipe/mapswipe-backend/commit/d8c76eb41ede69a0478fe116cad535f09a904da5))
+
+### 🍻 Pull Requests (10)
+- (#276) [Fix/project aoi geometry cascade](https://github.com/mapswipe/mapswipe-backend/pull/276)
+- (#284) [Feat/Add firebase_id filter to manager dashboard filters](https://github.com/mapswipe/mapswipe-backend/pull/284)
+- (#296) [Write the saved zoom range of preset tile servers](https://github.com/mapswipe/mapswipe-backend/pull/296)
+- (#297) [Project: Validate Extension](https://github.com/mapswipe/mapswipe-backend/pull/297)
+- (#298) [Ci(firebase): use firebase image 0.3.4-dev](https://github.com/mapswipe/mapswipe-backend/pull/298)
+- (#305) [Point the backend at the stable ohsome API v2](https://github.com/mapswipe/mapswipe-backend/pull/305)
+- (#307) [Feat(community-dashboard): add contributors by date to user group stats](https://github.com/mapswipe/mapswipe-backend/pull/307)
+- (#308) [Store the AOI fetched by the object source tests](https://github.com/mapswipe/mapswipe-backend/pull/308)
+- (#310) [Refuse a project and tutorial that disagree on pre-event imagery.](https://github.com/mapswipe/mapswipe-backend/pull/310)
+- (#311) [Read changeset tags from ohsome instead of OSMCha](https://github.com/mapswipe/mapswipe-backend/pull/311)
+
+
 ## [0.4.0](https://github.com/mapswipe/mapswipe-backend/compare/v0.3.2..v0.4.0) - 2026-11-03
 ### Changes:
 
