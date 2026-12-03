@@ -16,7 +16,7 @@ permissions:
 
 jobs:
   _:
-    uses: toggle-corp/banjo-action/.github/workflows/pipeline.yml@v0.4.0
+    uses: toggle-corp/banjo-action/.github/workflows/pipeline.yml@v0.6.0
     permissions:
       contents: write
       packages: write
