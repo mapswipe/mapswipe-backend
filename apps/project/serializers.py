@@ -105,6 +105,27 @@ def _has_pre_imagery(project_type_specifics: dict[str, typing.Any] | None) -> bo
     return bool((project_type_specifics or {}).get("has_pre_imagery", False))
 
 
+def _validate_object_source_aoi_geometry(project: Project, project_type_specifics: dict[str, typing.Any]):
+    """Refuse a Validate object source whose aoi_geometry is not an AOI asset of the project."""
+    if project.project_type_enum != ProjectTypeEnum.VALIDATE:
+        return
+
+    aoi_geometry = project_type_specifics["object_source"].get("aoi_geometry")
+    if aoi_geometry is None:
+        return
+
+    # NOTE: Includes the AOI stored by an object source test, which is marked as deleted until a save uses it
+    if not ProjectAsset.objects.filter(
+        id=int(aoi_geometry),
+        type=ProjectAsset.Type.INPUT,
+        input_type=ProjectAssetInputTypeEnum.AOI_GEOMETRY,
+        project=project,
+    ).exists():
+        raise serializers.ValidationError(
+            {"project_type_specifics": gettext("AOI geometry %s is not an AOI asset of this project") % aoi_geometry},
+        )
+
+
 def _validate_tutorial_pre_imagery(
     project: Project,
     tutorial: Tutorial | None,
@@ -404,6 +425,7 @@ class ProjectUpdateSerializer(UserResourceSerializer[Project]):
         tutorial = attrs.get("tutorial", self.instance.tutorial)
         _validate_tutorial_pre_imagery(self.instance, tutorial, project_type_specifics)
         if "project_type_specifics" in attrs:
+            _validate_object_source_aoi_geometry(self.instance, attrs["project_type_specifics"])
             _validate_tutorial_fields_of_project_with_tutorials(self.instance, attrs["project_type_specifics"])
         return super().validate(attrs)
 
