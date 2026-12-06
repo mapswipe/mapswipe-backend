@@ -25,6 +25,11 @@ class StreetTutorial(
 ):
     project_property_class = StreetProjectProperty
     tutorial_task_property_class = StreetTutorialTaskProperty
+    project_property_fields = (
+        "provider",
+        "panoramax_custom",
+        "custom_options",
+    )
 
     def __init__(self, tutorial: Tutorial):
         super().__init__(tutorial)

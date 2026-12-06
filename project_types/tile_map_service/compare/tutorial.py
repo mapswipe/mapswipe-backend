@@ -21,6 +21,11 @@ class CompareTutorial(
 ):
     project_property_class = CompareProjectProperty
     tutorial_task_property_class = CompareTutorialTaskProperty
+    project_property_fields = (
+        "tile_server_property",
+        "tile_server_b_property",
+        "zoom_level",
+    )
 
     def __init__(self, tutorial: Tutorial):
         super().__init__(tutorial)

@@ -21,6 +21,11 @@ class CompletenessTutorial(
 ):
     project_property_class = CompletenessProjectProperty
     tutorial_task_property_class = CompletenessTutorialTaskProperty
+    project_property_fields = (
+        "tile_server_property",
+        "overlay_tile_server_property",
+        "zoom_level",
+    )
 
     def __init__(self, tutorial: Tutorial):
         super().__init__(tutorial)
