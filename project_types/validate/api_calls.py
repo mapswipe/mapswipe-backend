@@ -1,9 +1,11 @@
 import datetime
 import json
 import logging
+import time
 from typing import Any
 
 import pyarrow as pa  # type: ignore[reportMissingTypeStubs]
+import pyarrow.compute as pc  # type: ignore[reportMissingTypeStubs]
 import pyarrow.parquet as pq  # type: ignore[reportMissingTypeStubs]
 import requests
 from django.contrib.gis.geos import GEOSGeometry
@@ -18,6 +20,8 @@ OHSOME_EXTRACTION_CONTRIBUTIONS_PATH = "extraction/contributions.parquet"
 
 # NOTE: The API requires an explicit time. "latest" is the current snapshot.
 OHSOME_SNAPSHOT_TIME = "latest"
+OHSOME_EARLIEST_TIME = "earliest"
+OHSOME_TIMESTAMP_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 
 OHSOME_REQUIRED_COLUMNS = (
     "osm_type",
@@ -32,8 +36,6 @@ OHSOME_REQUIRED_COLUMNS = (
 )
 
 OHSOME_CONTRIBUTIONS_REQUIRED_COLUMNS = (
-    "osm_type",
-    "osm_id",
     "changeset_id",
     "changeset_tags",
 )
@@ -41,6 +43,17 @@ OHSOME_CONTRIBUTIONS_REQUIRED_COLUMNS = (
 # NOTE: Changesets per contributions request. The filter grows with the page, so keep it
 # well below the 413 limit.
 OHSOME_CHANGESET_PAGE_SIZE = 10_000
+
+OHSOME_ERROR_REASONS = {
+    413: "filter too large",
+    429: "rate limit reached",
+}
+
+# FIXME(tnagorra): Need to check what the timeout should be
+OHSOME_TIMEOUT_SECONDS = 100
+# NOTE: Every retry counts against the API key limits of 15 requests a minute and 250 a day
+OHSOME_RETRIES = 2
+OHSOME_RETRY_BACKOFF_SECONDS = 5
 
 logger = logging.getLogger(__name__)
 
@@ -79,7 +92,21 @@ def _format_ohsome_timestamp(value: datetime.datetime | None) -> str | None:
     """Format a timestamp for the task CSV export."""
     if value is None:
         return None
-    return value.strftime("%Y-%m-%dT%H:%M:%SZ")
+    return value.strftime(OHSOME_TIMESTAMP_FORMAT)
+
+
+def _post_with_retries(url: str, payload: dict[str, Any], headers: dict[str, str]) -> requests.Response:
+    """POST, retrying a timeout or a 5xx response."""
+    for retry in range(1, OHSOME_RETRIES + 1):
+        try:
+            response = requests.post(url, json=payload, headers=headers, timeout=OHSOME_TIMEOUT_SECONDS)
+            if response.status_code < 500:
+                return response
+            logger.warning("ohsome request failed with %s, retry %s/%s", response.status_code, retry, OHSOME_RETRIES)
+        except requests.exceptions.Timeout:
+            logger.warning("ohsome request timed out, retry %s/%s", retry, OHSOME_RETRIES)
+        time.sleep(OHSOME_RETRY_BACKOFF_SECONDS * retry)
+    return requests.post(url, json=payload, headers=headers, timeout=OHSOME_TIMEOUT_SECONDS)
 
 
 def _ohsome_post(path: str, payload: dict[str, Any]) -> requests.Response:
@@ -95,16 +122,16 @@ def _ohsome_post(path: str, payload: dict[str, Any]) -> requests.Response:
     # NOTE: A contributions filter lists up to OHSOME_CHANGESET_PAGE_SIZE changesets
     logger.info("Filter: %.500s", payload.get("filter"))
 
-    # FIXME(tnagorra): Need to check what the timeout should be
     try:
-        response = requests.post(url, json=payload, headers=headers, timeout=100)
+        response = _post_with_retries(url, payload, headers)
     except requests.exceptions.Timeout as e:
         logger.warning("ohsome request timed out: %s", path)
         raise ValidateApiCallError("OHSOME request timed out.") from e
 
     if response.status_code != 200:
         logger.warning(
-            "ohsome request failed: check for errors in filter or geometries",
+            "ohsome request failed: %s",
+            OHSOME_ERROR_REASONS.get(response.status_code, "check for errors in filter or geometries"),
             extra=log_extra_response(response=response),
         )
         raise ValidateApiCallError
@@ -136,18 +163,27 @@ def get_object_count_from_ohsome(aoi: dict[str, Any], ohsome_filter: PydanticLon
     return int(values[0])
 
 
+def _read_ohsome_parquet(content: bytes, columns: tuple[str, ...]) -> pa.Table:
+    """Read the given columns of an ohsome parquet response."""
+    try:
+        column_names = pq.read_schema(pa.BufferReader(content)).names
+        missing_columns = [column for column in columns if column not in column_names]
+        if missing_columns:
+            logger.warning("ohsome parquet is missing expected columns: %s", missing_columns)
+            raise ValidateApiCallError(f"OHSOME response is missing expected columns: {missing_columns}")
+        return pq.read_table(pa.BufferReader(content), columns=list(columns))
+    except pa.ArrowException as e:
+        logger.warning("ohsome response is not a readable parquet: %s", e)
+        raise ValidateApiCallError("OHSOME response is not a readable parquet") from e
+
+
 def parquet_to_feature_collection(content: bytes) -> dict[str, Any]:
     """Convert an ohsome parquet extraction into a GeoJSON FeatureCollection.
 
     The property names become columns of the public task CSV export, so renaming one
     changes that export.
     """
-    table = pq.read_table(pa.BufferReader(content))
-
-    missing_columns = [column for column in OHSOME_REQUIRED_COLUMNS if column not in table.column_names]
-    if missing_columns:
-        logger.warning("ohsome parquet is missing expected columns: %s", missing_columns)
-        raise ValidateApiCallError(f"OHSOME response is missing expected columns: {missing_columns}")
+    table = _read_ohsome_parquet(content, OHSOME_REQUIRED_COLUMNS)
 
     features: list[dict[str, Any]] = [
         {
@@ -169,57 +205,71 @@ def parquet_to_feature_collection(content: bytes) -> dict[str, Any]:
                 "userid": row["user_id"],
             },
         }
-        for row in table.select(OHSOME_REQUIRED_COLUMNS).to_pylist()
+        for row in table.to_pylist()
     ]
 
     return {"type": "FeatureCollection", "features": features}
 
 
-type ChangesetTagsKey = tuple[str, int]
+def parquet_to_changeset_tags(content: bytes) -> dict[int, dict[str, str | None]]:
+    """Read the changeset tags of an ohsome contributions extraction, keyed by changeset id.
 
-
-def parquet_to_changeset_tags(content: bytes) -> dict[ChangesetTagsKey, dict[str, str | None]]:
-    """Read the changeset tags of an ohsome contributions extraction.
-
-    Keyed by osmId ("way/123") and changesetId, the properties a feature of the features
-    extraction carries. Every contribution of a changeset has the same changeset tags, so
-    which of an object's contributions in a changeset is kept does not matter.
+    Every contribution of a changeset has the same changeset tags, so one row per changeset
+    is read.
     """
-    table = pq.read_table(pa.BufferReader(content))
+    table = _read_ohsome_parquet(content, OHSOME_CONTRIBUTIONS_REQUIRED_COLUMNS)
 
-    missing_columns = [column for column in OHSOME_CONTRIBUTIONS_REQUIRED_COLUMNS if column not in table.column_names]
-    if missing_columns:
-        logger.warning("ohsome contributions parquet is missing expected columns: %s", missing_columns)
-        raise ValidateApiCallError(f"OHSOME response is missing expected columns: {missing_columns}")
+    changeset_tags_type = table.schema.field("changeset_tags").type
+    if not pa.types.is_map(changeset_tags_type):
+        logger.warning("ohsome changeset_tags column is not a map: %s", changeset_tags_type)
+        raise ValidateApiCallError("OHSOME response changeset_tags column is not a map")
 
+    changeset_ids = table["changeset_id"].combine_chunks()
+    changesets = table.take(pc.index_in(pc.unique(changeset_ids), value_set=changeset_ids))  # type: ignore[reportAttributeAccessIssue]
     return {
-        (f"{row['osm_type']}/{row['osm_id']}", row["changeset_id"]): (
-            # NOTE: pyarrow reads a map column as a list of (key, value) pairs
-            dict(row["changeset_tags"] or [])
+        # NOTE: pyarrow reads a map column as a list of (key, value) pairs
+        changeset_id: dict(changeset_tags or [])
+        for changeset_id, changeset_tags in zip(
+            changesets["changeset_id"].to_pylist(),
+            changesets["changeset_tags"].to_pylist(),
+            strict=True,
         )
-        for row in table.select(OHSOME_CONTRIBUTIONS_REQUIRED_COLUMNS).to_pylist()
     }
+
+
+def _edit_order(last_edit: str | None) -> tuple[bool, str]:
+    """Order a missing lastEdit before every timestamp.
+
+    lastEdit is OHSOME_TIMESTAMP_FORMAT, so it sorts as text, and is truncated to the second, so
+    it is never later than the edit it comes from.
+    """
+    return (last_edit is not None, last_edit or "")
+
+
+def _get_page_start_time(oldest_edit: str | None) -> str:
+    if oldest_edit is None:
+        return OHSOME_EARLIEST_TIME
+    # NOTE: The API docs do not say whether the start is inclusive, so start a second earlier
+    start_time = datetime.datetime.strptime(oldest_edit, OHSOME_TIMESTAMP_FORMAT) - datetime.timedelta(seconds=1)
+    return start_time.strftime(OHSOME_TIMESTAMP_FORMAT)
 
 
 def get_changeset_pages(feature_collection: dict[str, Any]) -> list[tuple[str, list[int]]]:
     """Split the changesets of the features into pages for the contributions extraction.
 
     Each page is a start time and up to OHSOME_CHANGESET_PAGE_SIZE changeset ids. The
-    changesets are ordered by their oldest edit, so each page starts at the oldest
+    changesets are ordered by their oldest edit, so each page starts just before the oldest
     edit_timestamp in it and requests no older history than it needs.
     """
-    # NOTE: An empty string sorts before every timestamp and is requested as "earliest"
-    oldest_edit: dict[int, str] = {}
+    oldest_edit: dict[int, str | None] = {}
     for feature in feature_collection["features"]:
         changeset_id = int(feature["properties"]["changesetId"])
-        # NOTE: lastEdit is "%Y-%m-%dT%H:%M:%SZ", so it sorts as text, and is truncated to the
-        # second, so it is never later than the edit it comes from
-        last_edit = feature["properties"]["lastEdit"] or ""
-        oldest_edit[changeset_id] = min(oldest_edit.get(changeset_id, last_edit), last_edit)
+        last_edit = feature["properties"]["lastEdit"]
+        oldest_edit[changeset_id] = min(oldest_edit.get(changeset_id, last_edit), last_edit, key=_edit_order)
 
-    changeset_ids = sorted(oldest_edit, key=lambda changeset_id: (oldest_edit[changeset_id], changeset_id))
+    changeset_ids = sorted(oldest_edit, key=lambda changeset_id: (_edit_order(oldest_edit[changeset_id]), changeset_id))
     return [
-        (oldest_edit[paged_changeset_ids[0]] or "earliest", paged_changeset_ids)
+        (_get_page_start_time(oldest_edit[paged_changeset_ids[0]]), paged_changeset_ids)
         for paged_changeset_ids in chunks(changeset_ids, OHSOME_CHANGESET_PAGE_SIZE)
     ]
 
@@ -233,7 +283,7 @@ def add_changeset_tags(
 
     The features extraction has no changeset tags. The contributions extraction has them, so
     the contributions with the same aoi and filter, limited to the changesets of the features,
-    are joined to the features on osmId and changesetId.
+    are joined to the features on changesetId.
     """
     pages = get_changeset_pages(feature_collection)
     logger.info(
@@ -242,23 +292,27 @@ def add_changeset_tags(
         len(pages),
     )
 
-    changeset_tags: dict[ChangesetTagsKey, dict[str, str | None]] = {}
-    for i, (start_datetime, changeset_ids) in enumerate(pages):
-        response = _ohsome_post(
-            OHSOME_EXTRACTION_CONTRIBUTIONS_PATH,
-            {
-                "aoi": aoi,
-                "filter": f"({ohsome_filter}) and changeset:({','.join(map(str, changeset_ids))})",
-                "time": {"start": start_datetime, "end": "latest"},
-            },
-        )
-        changeset_tags.update(parquet_to_changeset_tags(response.content))
-        logger.info("finished page %s/%s", i + 1, len(pages))
+    changeset_tags: dict[int, dict[str, str | None]] = {}
+    for page_number, (start_datetime, paged_changeset_ids) in enumerate(pages, start=1):
+        try:
+            response = _ohsome_post(
+                OHSOME_EXTRACTION_CONTRIBUTIONS_PATH,
+                {
+                    "aoi": aoi,
+                    "filter": f"({ohsome_filter}) and changeset:({','.join(map(str, paged_changeset_ids))})",
+                    "time": {"start": start_datetime, "end": "latest"},
+                },
+            )
+            changeset_tags.update(parquet_to_changeset_tags(response.content))
+        except ValidateApiCallError:
+            logger.warning("ohsome contributions page %s/%s failed", page_number, len(pages))
+            raise
+        logger.info("finished page %s/%s", page_number, len(pages))
 
     unresolved = 0
     for feature in feature_collection["features"]:
         properties = feature["properties"]
-        tags = changeset_tags.get((properties["osmId"], int(properties["changesetId"])))
+        tags = changeset_tags.get(int(properties["changesetId"]))
         if tags is None:
             # NOTE: comment and editor stay None
             unresolved += 1
@@ -267,7 +321,11 @@ def add_changeset_tags(
         properties["editor"] = remove_troublesome_chars(tags.get("created_by"))
 
     if unresolved:
-        logger.warning("%s features have no contribution in the ohsome contributions extraction", unresolved)
+        logger.warning(
+            "%s of %s features have no changeset in the ohsome contributions extraction",
+            unresolved,
+            len(feature_collection["features"]),
+        )
 
     return feature_collection
 
