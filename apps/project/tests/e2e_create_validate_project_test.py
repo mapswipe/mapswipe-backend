@@ -316,6 +316,15 @@ class TestValidateProjectE2E(TestCase):
                 "assets/tests/projects/validate/project_data.json5",
             )
 
+    # NOTE: Pre-event imagery does not change the ohsome requests, so this replays the ohsome data of the test above
+    @pytest.mark.default_cassette("TestValidateProjectE2E.test_validate_project_e2e.yaml")
+    @pytest.mark.vcr("assets/tests/projects/validate/cassette")
+    def test_validate_project_with_pre_imagery_e2e(self):
+        with create_override():
+            self._test_project(
+                "assets/tests/projects/validate/project_data_with_pre_imagery.json5",
+            )
+
     # Generic functions
 
     def _test_project(self, filename: str):
