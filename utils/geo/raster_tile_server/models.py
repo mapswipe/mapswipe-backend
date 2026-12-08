@@ -1,6 +1,7 @@
 import typing
 
 from pydantic import BaseModel, field_validator, model_validator
+from pyfirebase_mapswipe import models as firebase_models
 
 from utils import fields as custom_fields
 from utils.geo.tile_functions import tile_coords_and_zoom_to_quad_key
@@ -72,6 +73,20 @@ class RasterTileServerConfig(BaseModel):
             "min_zoom": preset.min_zoom,
             "max_zoom": preset.max_zoom,
         }
+
+    def to_firebase_with_zoom_range(self) -> firebase_models.FbObjRasterTileServer:
+        """Tile server for firebase with the zoom range saved on the layer."""
+        config = self.get_config()
+        return firebase_models.FbObjRasterTileServer(
+            name=self.name.to_firebase(),
+            credits=config["credits"],
+            url=config["raw_url"],
+            apiKey=config["api_key"],
+            wmtsLayerName=None,
+            # NOTE: Only written where saved on the layer
+            minZoom=firebase_models.UNDEFINED if config["min_zoom"] is None else config["min_zoom"],
+            maxZoom=firebase_models.UNDEFINED if config["max_zoom"] is None else config["max_zoom"],
+        )
 
     def generate_url(self, tile_x: int, tile_y: int, tile_z: int) -> str:
         url = self.get_config()["url"]

@@ -130,23 +130,9 @@ class ValidateFirebaseTileServers(typing.NamedTuple):
     post_event_tile_server: firebase_models.FbObjRasterTileServer | firebase_models.TypesyncUndefined
 
 
-def get_raster_tile_server_for_firebase(tsp: RasterTileServerConfig) -> firebase_models.FbObjRasterTileServer:
-    config = tsp.get_config()
-    return firebase_models.FbObjRasterTileServer(
-        name=tsp.name.to_firebase(),
-        credits=config["credits"],
-        url=config["raw_url"],
-        apiKey=config["api_key"],
-        wmtsLayerName=None,
-        # NOTE: Only written where saved on the layer
-        minZoom=firebase_models.UNDEFINED if config["min_zoom"] is None else config["min_zoom"],
-        maxZoom=firebase_models.UNDEFINED if config["max_zoom"] is None else config["max_zoom"],
-    )
-
-
 def get_tile_servers_for_firebase(project_property: ValidateProjectProperty) -> ValidateFirebaseTileServers:
     """Map the imagery layers of a Validate project to the tile servers written to firebase."""
-    post_event_tile_server = get_raster_tile_server_for_firebase(project_property.tile_server_property)
+    post_event_tile_server = project_property.tile_server_property.to_firebase_with_zoom_range()
 
     if not project_property.has_pre_imagery:
         return ValidateFirebaseTileServers(
@@ -166,7 +152,7 @@ def get_tile_servers_for_firebase(project_property: ValidateProjectProperty) -> 
             apiKey="",
             wmtsLayerName=None,
         ),
-        pre_event_tile_server=get_raster_tile_server_for_firebase(project_property.pre_event_tile_server_property),
+        pre_event_tile_server=project_property.pre_event_tile_server_property.to_firebase_with_zoom_range(),
         post_event_tile_server=post_event_tile_server,
     )
 

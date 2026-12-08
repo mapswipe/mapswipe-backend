@@ -76,6 +76,64 @@ class CompletenessProjectProperty(base_project.TileMapServiceProjectProperty):
     overlay_tile_server_property: OverlayTileServerConfig
 
 
+class CompletenessFirebaseTileServers(typing.NamedTuple):
+    tile_server: firebase_models.FbObjRasterTileServer
+    tile_server_b: firebase_models.FbObjRasterTileServer
+    overlay_tile_server: firebase_models.FbObjUnifiedOverlayTileServer
+
+
+def get_tile_servers_for_firebase(project_property: CompletenessProjectProperty) -> CompletenessFirebaseTileServers:
+    """Map the base layer and overlay of a Completeness project to the tile servers written to firebase."""
+    tsp_overlay = project_property.overlay_tile_server_property
+
+    if tsp_overlay.type == OverlayLayerTypeEnum.RASTER_TILE and tsp_overlay.raster:
+        fb_overlay_tile_server = tsp_overlay.raster.tile_server.to_firebase_with_zoom_range()
+    else:
+        # NOTE: Older apps only read tileServerB, so a vector overlay points it to this image
+        fb_overlay_tile_server = firebase_models.FbObjRasterTileServer(
+            name=firebase_models.FbEnumRasterTileServerName.CUSTOM,
+            credits="n/a",
+            url=FALLBACK_RASTER_LAYER,
+            apiKey="",
+            wmtsLayerName=None,
+        )
+
+    return CompletenessFirebaseTileServers(
+        tile_server=project_property.tile_server_property.to_firebase_with_zoom_range(),
+        tile_server_b=fb_overlay_tile_server,
+        overlay_tile_server=firebase_models.FbObjUnifiedOverlayTileServer(
+            type=tsp_overlay.type.to_firebase(),
+            vector=firebase_models.FbObjVectorTileServerOverlay(
+                tileServer=firebase_models.FbObjVectorTileServer(
+                    name=tsp_overlay.vector.tile_server.name.to_firebase(),
+                    sourceLayer=tsp_overlay.vector.tile_server.get_config()["source_layer"],
+                    credits=tsp_overlay.vector.tile_server.get_config()["credits"],
+                    url=tsp_overlay.vector.tile_server.get_config()["url"],
+                    minZoom=tsp_overlay.vector.tile_server.get_config()["min_zoom"],
+                    maxZoom=tsp_overlay.vector.tile_server.get_config()["max_zoom"],
+                ),
+                fillColor=tsp_overlay.vector.fill_color,
+                fillOpacity=tsp_overlay.vector.fill_opacity,
+                lineColor=tsp_overlay.vector.line_color,
+                lineOpacity=tsp_overlay.vector.line_opacity,
+                lineWidth=tsp_overlay.vector.line_width,
+                lineDasharray=tsp_overlay.vector.line_dasharray,
+                circleColor=tsp_overlay.vector.circle_color,
+                circleOpacity=tsp_overlay.vector.circle_opacity,
+                circleRadius=tsp_overlay.vector.circle_radius,
+            )
+            if tsp_overlay.vector
+            else None,
+            raster=firebase_models.FbObjRasterTileServerOverlay(
+                opacity=tsp_overlay.raster.opacity,
+                tileServer=tsp_overlay.raster.tile_server.to_firebase_with_zoom_range(),
+            )
+            if tsp_overlay.raster
+            else None,
+        ),
+    )
+
+
 class CompletenessProjectTaskGroupProperty(base_project.TileMapServiceProjectTaskGroupProperty): ...
 
 
@@ -137,73 +195,10 @@ class CompletenessProject(
 
     @typing.override
     def get_project_specifics_for_firebase(self):
-        tsp = self.project_type_specifics.tile_server_property
-        tsp_overlay = self.project_type_specifics.overlay_tile_server_property
-
-        fb_tile_server = firebase_models.FbObjRasterTileServer(
-            name=tsp.name.to_firebase(),
-            credits=tsp.get_config()["credits"],
-            url=tsp.get_config()["raw_url"],
-            apiKey=tsp.get_config()["api_key"],
-            wmtsLayerName=None,
-        )
-
-        # NOTE: Setting background layer as fallback for overlay layer
-        if tsp_overlay.type == OverlayLayerTypeEnum.RASTER_TILE and tsp_overlay.raster:
-            fb_overlay_tile_server = firebase_models.FbObjRasterTileServer(
-                name=tsp_overlay.raster.tile_server.name.to_firebase(),
-                credits=tsp_overlay.raster.tile_server.get_config()["credits"],
-                url=tsp_overlay.raster.tile_server.get_config()["raw_url"],
-                apiKey=tsp_overlay.raster.tile_server.get_config()["api_key"],
-                wmtsLayerName=None,
-            )
-        else:
-            fb_overlay_tile_server = firebase_models.FbObjRasterTileServer(
-                name=firebase_models.FbEnumRasterTileServerName.CUSTOM,
-                credits="n/a",
-                url=FALLBACK_RASTER_LAYER,
-                apiKey="",
-                wmtsLayerName=None,
-            )
-
+        tile_servers = get_tile_servers_for_firebase(self.project_type_specifics)
         return firebase_models.FbProjectCompletenessCreateOnlyInput(
             zoomLevel=self.project_type_specifics.zoom_level,
-            tileServer=fb_tile_server,
-            tileServerB=fb_overlay_tile_server,
-            overlayTileServer=firebase_models.FbObjUnifiedOverlayTileServer(
-                type=tsp_overlay.type.to_firebase(),
-                vector=firebase_models.FbObjVectorTileServerOverlay(
-                    tileServer=firebase_models.FbObjVectorTileServer(
-                        name=tsp_overlay.vector.tile_server.name.to_firebase(),
-                        sourceLayer=tsp_overlay.vector.tile_server.get_config()["source_layer"],
-                        credits=tsp_overlay.vector.tile_server.get_config()["credits"],
-                        url=tsp_overlay.vector.tile_server.get_config()["url"],
-                        minZoom=tsp_overlay.vector.tile_server.get_config()["min_zoom"],
-                        maxZoom=tsp_overlay.vector.tile_server.get_config()["max_zoom"],
-                    ),
-                    fillColor=tsp_overlay.vector.fill_color,
-                    fillOpacity=tsp_overlay.vector.fill_opacity,
-                    lineColor=tsp_overlay.vector.line_color,
-                    lineOpacity=tsp_overlay.vector.line_opacity,
-                    lineWidth=tsp_overlay.vector.line_width,
-                    lineDasharray=tsp_overlay.vector.line_dasharray,
-                    circleColor=tsp_overlay.vector.circle_color,
-                    circleOpacity=tsp_overlay.vector.circle_opacity,
-                    circleRadius=tsp_overlay.vector.circle_radius,
-                )
-                if tsp_overlay.vector
-                else None,
-                raster=firebase_models.FbObjRasterTileServerOverlay(
-                    opacity=tsp_overlay.raster.opacity,
-                    tileServer=firebase_models.FbObjRasterTileServer(
-                        name=tsp_overlay.raster.tile_server.name.to_firebase(),
-                        credits=tsp_overlay.raster.tile_server.get_config()["credits"],
-                        url=tsp_overlay.raster.tile_server.get_config()["raw_url"],
-                        apiKey=tsp_overlay.raster.tile_server.get_config()["api_key"],
-                        wmtsLayerName=None,
-                    ),
-                )
-                if tsp_overlay.raster
-                else None,
-            ),
+            tileServer=tile_servers.tile_server,
+            tileServerB=tile_servers.tile_server_b,
+            overlayTileServer=tile_servers.overlay_tile_server,
         )
