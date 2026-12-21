@@ -95,4 +95,4 @@ class FirebaseAppInfoPush(FirebasePush[AppInfo, firebase_models.FbAppInfo]):
 
     @typing.override
     def get_firebase_path(self, firebase_id: str, model=AppInfo):  # type: ignore[reportMissingParameterType]
-        return Config.FirebaseKeys.app_info(str(self.obj.platform_enum.label))
+        return Config.FirebaseKeys.app_info(self.obj.firebase_key)

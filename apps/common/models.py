@@ -412,6 +412,14 @@ class AppPlatformEnum(models.IntegerChoices):
     ANDROID = 2, "android"
 
 
+# NOTE: Keys used in firebase (/v2/appInfo/{key}) and by the clients.
+# Kept separate from the labels, which are for display and can change.
+APP_PLATFORM_FIREBASE_KEYS: dict[AppPlatformEnum, str] = {
+    AppPlatformEnum.IOS: "ios",
+    AppPlatformEnum.ANDROID: "android",
+}
+
+
 class AppFeatureEnum(models.TextChoices):
     """Features a client (mobile or web app) needs to support to use a resource. Eg: a project.
 
@@ -507,14 +515,17 @@ class AppInfo(UserResource, FirebasePushResource):  # type: ignore[reportIncompa
     def platform_enum(self):
         return AppPlatformEnum(self.platform)
 
+    @property
+    def firebase_key(self) -> str:
+        return APP_PLATFORM_FIREBASE_KEYS[self.platform_enum]
+
     def get_published_releases(self) -> list["AppRelease"]:
         """Return releases up to the latest version, sorted by version."""
         latest_version = self.latest_version
         if latest_version is None:
             return []
-        return sorted(
-            (release for release in self.releases.all() if release.version_code <= latest_version.version_code),
-            key=lambda release: release.version_code,
+        return list(
+            self.releases.filter(version_code__lte=latest_version.version_code).order_by("version_code"),
         )
 
 
@@ -528,6 +539,11 @@ class AppRelease(Model):
         related_name="releases",
     )
     version = models.CharField[str, str](max_length=20, validators=[APP_VERSION_VALIDATOR])
+    # NOTE: Versions cannot be sorted as text (3.0.10 < 3.0.9), so this is set from the version on save
+    version_code = models.PositiveIntegerField[int, int](
+        editable=False,
+        help_text=gettext_lazy("Sortable number of the version. Eg: 3.0.10 -> 3000010"),
+    )
     updates = models.TextField[str, str](
         blank=True,
         help_text=gettext_lazy("What's new in this version (markdown)."),
@@ -556,9 +572,13 @@ class AppRelease(Model):
     def __str__(self):
         return self.version
 
-    @property
-    def version_code(self) -> int:
-        return get_app_version_code(self.version)
+    @typing.override
+    def save(self, *args, **kwargs):  # type: ignore[reportMissingParameterType]
+        self.version_code = get_app_version_code(self.version)
+        update_fields = kwargs.get("update_fields")
+        if update_fields is not None and "version" in update_fields:
+            kwargs["update_fields"] = {*update_fields, "version_code"}
+        return super().save(*args, **kwargs)
 
     @property
     def firebase_key(self) -> str:

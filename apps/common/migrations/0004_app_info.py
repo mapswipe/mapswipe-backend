@@ -63,6 +63,7 @@ class Migration(migrations.Migration):
             fields=[
                 ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name='ID')),
                 ('version', models.CharField(max_length=20, validators=[django.core.validators.RegexValidator(message='Enter a version like 3.0.10', regex='^\\d+\\.\\d{1,3}\\.\\d{1,3}$')])),
+                ('version_code', models.PositiveIntegerField(editable=False, help_text='Sortable number of the version. Eg: 3.0.10 -> 3000010')),
                 ('updates', models.TextField(blank=True, help_text="What's new in this version (markdown).")),
                 ('incompatible_changes', models.TextField(blank=True, help_text="What won't work on older versions after this release (markdown).")),
                 ('supported_features', django.contrib.postgres.fields.ArrayField(base_field=models.CharField(choices=[('PROJECT_COMPLETENESS_VECTOR_LAYER', 'Completeness project with vector overlay layer'), ('PROJECT_VALIDATE_PRE_EVENT_IMAGERY', 'Validate project with pre and post event imagery')], max_length=100), blank=True, default=list, help_text='Features supported by this version. Leave empty to use the features bundled in the app. When selected, it overrides the features bundled in the app.', size=None)),

@@ -11,9 +11,9 @@ from django.db import transaction
 
 from apps.common.firebase.push import FirebaseAppInfoPush
 from apps.common.models import (
+    APP_PLATFORM_FIREBASE_KEYS,
     APP_VERSION_VALIDATOR,
     AppInfo,
-    AppPlatformEnum,
     AppRelease,
     get_app_version_code,
 )
@@ -53,7 +53,7 @@ class Command(BaseCommand):
         parser.add_argument(
             "--platform",
             action="append",
-            choices=[platform.label for platform in AppPlatformEnum],
+            choices=list(APP_PLATFORM_FIREBASE_KEYS.values()),
             help="Platform to import into. Can be repeated. Defaults to all platforms.",
         )
         parser.add_argument(
@@ -94,7 +94,8 @@ class Command(BaseCommand):
         self.stdout.write(f"Found {len(sorted_versions)} versions: {', '.join(sorted_versions)}")
 
         latest_version: str | None = options["latest_version"]
-        platforms = [AppPlatformEnum[label.upper()] for label in (options["platform"] or AppPlatformEnum.labels)]
+        platform_by_key = {key: platform for platform, key in APP_PLATFORM_FIREBASE_KEYS.items()}
+        platforms = [platform_by_key[key] for key in (options["platform"] or platform_by_key)]
 
         app_infos: list[AppInfo] = []
         with transaction.atomic():

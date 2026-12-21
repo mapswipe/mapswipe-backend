@@ -54,8 +54,8 @@ VECTOR_OVERLAY = {
 
 class TestRequiredFeatures(TestCase):
     @staticmethod
-    def _get_required_features(overlay: dict[str, typing.Any]):
-        project = Project(
+    def _create_completeness_project(overlay: dict[str, typing.Any]):
+        return Project(
             project_type=ProjectTypeEnum.COMPLETENESS,
             project_type_specifics={
                 "zoom_level": 14,
@@ -64,11 +64,17 @@ class TestRequiredFeatures(TestCase):
                 "overlay_tile_server_property": overlay,
             },
         )
-        return get_project_type_handler(ProjectTypeEnum.COMPLETENESS)(project).get_required_features()
+
+    @staticmethod
+    def _get_required_features(project: Project):
+        return get_project_type_handler(project.project_type_enum)(project).get_required_features()
 
     def test_completeness_project(self):
-        assert self._get_required_features(RASTER_OVERLAY) == []
-        assert self._get_required_features(VECTOR_OVERLAY) == [AppFeatureEnum.PROJECT_COMPLETENESS_VECTOR_LAYER]
+        raster_project = self._create_completeness_project(RASTER_OVERLAY)
+        assert self._get_required_features(raster_project) == []
+
+        vector_project = self._create_completeness_project(VECTOR_OVERLAY)
+        assert self._get_required_features(vector_project) == [AppFeatureEnum.PROJECT_COMPLETENESS_VECTOR_LAYER]
 
     def test_feature_values_are_names(self):
         # NOTE: The values are stored in firebase and used by the clients, and GraphQL uses the names

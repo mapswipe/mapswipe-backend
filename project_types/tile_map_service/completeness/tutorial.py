@@ -61,9 +61,10 @@ class CompletenessTutorial(
 
     @typing.override
     def get_required_features(self):
+        features = super().get_required_features()
         if self.project_type_specifics.overlay_tile_server_property.type == OverlayLayerTypeEnum.VECTOR_TILE:
-            return [AppFeatureEnum.PROJECT_COMPLETENESS_VECTOR_LAYER]
-        return []
+            features.append(AppFeatureEnum.PROJECT_COMPLETENESS_VECTOR_LAYER)
+        return features
 
     @typing.override
     def get_tutorial_specifics_for_firebase(self):

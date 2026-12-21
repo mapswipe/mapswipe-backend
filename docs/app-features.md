@@ -74,14 +74,16 @@ Then:
 ### 2. Backend: derive it from the project configuration
 
 Override `get_required_features()` in the project type class
-(`project_types/<type>/project.py`). Return every feature the configuration
-needs. The base class returns `[]`.
+(`project_types/<type>/project.py`). Start from `super().get_required_features()`
+and add every feature the configuration needs, so features required by a parent
+class are kept.
 
 ```python
 class ValidateProject(...):
     @typing.override
     def get_required_features(self):
-        features = []
+        # Extend the parent's features, don't replace them
+        features = super().get_required_features()
         if self.project_type_specifics.pre_event_tile_server_property:
             features.append(AppFeatureEnum.PROJECT_VALIDATE_PRE_EVENT_IMAGERY)
         return features
